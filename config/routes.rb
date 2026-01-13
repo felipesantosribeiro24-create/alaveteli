@@ -742,7 +742,10 @@ Rails.application.routes.draw do
   #### AdminFoiAttachment controller
   namespace :admin do
     resources :foi_attachments, path: :attachments,
-                                only: [:edit, :update]
+                                only: [:edit, :update] do
+      resources :erasures, controller: 'foi_attachments/erasures',
+                           only: [:create]
+    end
   end
   ####
 

@@ -339,7 +339,7 @@ class FoiAttachment < ApplicationRecord
   end
 
   def replacing_or_replaced?
-    !erased? && replacing? || replaced?
+    !erased? && (replacing? || replaced?)
   end
 
   def erased?

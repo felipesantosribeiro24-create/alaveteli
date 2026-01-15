@@ -8,7 +8,10 @@ RSpec.describe Admin::FoiAttachments::ErasuresController do
     FactoryBot.create(:body_text, incoming_message: incoming_message)
   end
 
-  before { sign_in admin_user }
+  before do
+    sign_in admin_user
+    allow(@controller).to receive(:admin_current_user).and_return(admin_user)
+  end
 
   describe 'POST #create' do
     let(:erase_params) do
@@ -27,7 +30,7 @@ RSpec.describe Admin::FoiAttachments::ErasuresController do
       info_request.reload
       event = info_request.info_request_events.last
       expect(event.event_type).to eq('erase_attachment')
-      expect(event.params[:editor]).to eq(admin_user.url_name)
+      expect(event.params[:editor]).to eq(admin_user)
       expect(event.params[:reason]).to eq('GDPR request')
     end
 

@@ -136,6 +136,26 @@ module IncomingMessage::Attachments
     ret.keys.join(" ")
   end
 
+  def lock_all_attachments(editor:, reason:, **event)
+    result = nil
+
+    transaction do
+      result = foi_attachments.all? do |attachment|
+        attachment.lock(**event, editor: editor, reason: reason, expire: false)
+      end
+
+      raise ActiveRecord::Rollback unless result
+    end
+
+    # We need to expire the attachments after _all_ have been locked to ensure
+    # the expiry process doesn't clear masks of all but the first attachment
+    # before they are locked. If this happens then the attachments are locked in
+    # an unmasked state.
+    foi_attachments.each(&:expire)
+
+    result
+  end
+
   def locked?
     foi_attachments.locked.any?
   end
@@ -159,6 +179,8 @@ module IncomingMessage::Attachments
 
   # rubocop:disable Lint::UnderscorePrefixedVariableName
   def extract_attachments
+    raise IncomingMessage::RawEmailErasedError if raw_email_erased?
+
     _mail = raw_email.mail!
     attachment_attributes = MailHandler.get_attachment_attributes(_mail)
     attachment_attributes = attachment_attributes.inject({}) do |memo, attrs|

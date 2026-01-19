@@ -51,6 +51,9 @@ class FoiAttachment < ApplicationRecord
   validates_presence_of :content_type
   validates_presence_of :filename
   validates_presence_of :display_size
+
+  validate :must_be_unlockable_to_unlock, on: :update
+
   validates :replaced_filename, absence: true, unless: :replacing_or_replaced?
   validates :replaced_reason, absence: true, unless: :replacing_or_replaced?
   validates :replaced_reason, presence: true, if: :replacing_or_replaced?
@@ -306,6 +309,31 @@ class FoiAttachment < ApplicationRecord
     )
   end
 
+  def lock(expire: true, editor:, reason:, **event)
+    return true if locked?
+
+    update_and_log_event(
+      event: { **event, editor: editor, reason: reason },
+      locked: true
+    )
+
+    public_send(:expire) if expire
+
+    true
+  end
+
+  def unlocked?
+    !locked?
+  end
+
+  def lockable?
+    unlocked?
+  end
+
+  def unlockable?
+    !incoming_message.raw_email_erased?
+  end
+
   def locking?
     locked? && locked_changed?
   end
@@ -384,6 +412,12 @@ class FoiAttachment < ApplicationRecord
     AlaveteliTextMasker::TextMask.include?(content_type)
   end
 
+  def must_be_unlockable_to_unlock
+    return if !unlocking? || unlockable?
+
+    errors.add(:base, 'This attachment cannot be unlocked.')
+  end
+
   def handle_locked
     if unlocking? && replaced?
       file_blob.upload(StringIO.new(unmasked_body), identify: false)
@@ -412,6 +446,7 @@ class FoiAttachment < ApplicationRecord
     if replacing? || (replaced? && replaced_filename_changed?)
       self.filename = replaced_filename.presence ||
                       replacement_file&.original_filename ||
+                      filename ||
                       mail_attributes[:filename]
       ensure_filename!
     end

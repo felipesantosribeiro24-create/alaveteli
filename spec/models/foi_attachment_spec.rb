@@ -19,6 +19,7 @@
 #  locked                :boolean          default(FALSE)
 #  replaced_at           :datetime
 #  replaced_reason       :string
+#  erased_at             :datetime
 #
 
 require 'spec_helper'
@@ -63,6 +64,18 @@ RSpec.describe FoiAttachment do
 
     it { is_expected.to_not include(locked_attachment) }
     it { is_expected.to include(unlocked_attachment) }
+  end
+
+  describe '.erased' do
+    subject { described_class.erased }
+
+    let!(:erased_attachment) do
+      FactoryBot.create(:body_text, erased_at: Time.zone.now)
+    end
+    let!(:non_erased_attachment) { FactoryBot.create(:body_text) }
+
+    it { is_expected.to include(erased_attachment) }
+    it { is_expected.to_not include(non_erased_attachment) }
   end
 
   describe '.cached_urls' do
@@ -173,6 +186,17 @@ RSpec.describe FoiAttachment do
   end
 
   describe '#body' do
+    context 'when erased' do
+      let(:foi_attachment) do
+        FactoryBot.create(:body_text, erased_at: Time.zone.now)
+      end
+
+      it 'raises MissingAttachment error' do
+        expect { foi_attachment.body }.
+          to raise_error(FoiAttachment::MissingAttachment, /erased/)
+      end
+    end
+
     context 'when locked' do
       let(:foi_attachment) { FactoryBot.create(:body_text, :locked) }
       let(:locked_content) { "Test locked content" }
@@ -310,6 +334,17 @@ RSpec.describe FoiAttachment do
   end
 
   describe '#body_as_text' do
+    context 'when erased' do
+      let(:foi_attachment) do
+        FactoryBot.create(:body_text, erased_at: Time.zone.now)
+      end
+
+      it 'raises MissingAttachment error' do
+        expect { foi_attachment.body_as_text }.
+          to raise_error(FoiAttachment::MissingAttachment, /erased/)
+      end
+    end
+
     it 'has a valid UTF-8 string when newly created' do
       foi_attachment = FactoryBot.create(:body_text)
       expect(foi_attachment.body_as_text.string.encoding.to_s).to eq('UTF-8')
@@ -337,6 +372,17 @@ RSpec.describe FoiAttachment do
   end
 
   describe '#default_body' do
+    context 'when erased' do
+      let(:foi_attachment) do
+        FactoryBot.create(:body_text, erased_at: Time.zone.now)
+      end
+
+      it 'raises MissingAttachment error' do
+        expect { foi_attachment.default_body }.
+          to raise_error(FoiAttachment::MissingAttachment, /erased/)
+      end
+    end
+
     it 'returns valid UTF-8 for a text attachment' do
       foi_attachment = FactoryBot.create(:body_text)
       expect(foi_attachment.default_body.encoding.to_s).to eq('UTF-8')
@@ -356,6 +402,17 @@ RSpec.describe FoiAttachment do
     before do
       allow(foi_attachment).to receive(:raw_email).
         and_return(double(mail: Mail.new))
+    end
+
+    context 'when erased' do
+      let(:foi_attachment) do
+        FactoryBot.create(:body_text, erased_at: Time.zone.now)
+      end
+
+      it 'raises MissingAttachment error' do
+        expect { foi_attachment.unmasked_body }.
+          to raise_error(FoiAttachment::MissingAttachment, /erased/)
+      end
     end
 
     context 'when mail handler finds original attachment by hexdigest' do
@@ -484,12 +541,35 @@ RSpec.describe FoiAttachment do
   end
 
   describe '#has_body_as_html?' do
+    context 'when erased' do
+      let(:foi_attachment) do
+        FactoryBot.create(:pdf_attachment, erased_at: Time.zone.now)
+      end
+
+      it 'returns false' do
+        expect(foi_attachment.has_body_as_html?).to be false
+      end
+    end
+
     it 'should be true for a pdf attachment' do
       expect(FactoryBot.build(:pdf_attachment).has_body_as_html?).to be true
     end
 
     it 'should be false for an html attachment' do
       expect(FactoryBot.build(:html_attachment).has_body_as_html?).to be false
+    end
+  end
+
+  describe '#body_as_html' do
+    context 'when erased' do
+      let(:foi_attachment) do
+        FactoryBot.create(:pdf_attachment, erased_at: Time.zone.now)
+      end
+
+      it 'raises MissingAttachment error' do
+        expect { foi_attachment.body_as_html }.
+          to raise_error(FoiAttachment::MissingAttachment, /erased/)
+      end
     end
   end
 
@@ -639,6 +719,18 @@ RSpec.describe FoiAttachment do
 
       it { is_expected.to eq false }
     end
+
+    context 'when erased' do
+      subject { foi_attachment.locking? }
+
+      let(:foi_attachment) do
+        FactoryBot.create(:body_text, locked: false, erased_at: Time.zone.now)
+      end
+
+      before { foi_attachment.locked = true }
+
+      it { is_expected.to eq false }
+    end
   end
 
   describe '#unlocking?' do
@@ -659,6 +751,18 @@ RSpec.describe FoiAttachment do
         foi_attachment.locked_will_change!
         foi_attachment.locked = true
       end
+
+      it { is_expected.to eq false }
+    end
+
+    context 'when erased' do
+      subject { foi_attachment.unlocking? }
+
+      let(:foi_attachment) do
+        FactoryBot.create(:body_text, locked: true, erased_at: Time.zone.now)
+      end
+
+      before { foi_attachment.locked = false }
 
       it { is_expected.to eq false }
     end
@@ -687,6 +791,23 @@ RSpec.describe FoiAttachment do
       before { foi_attachment.replacement_body = 'foo' }
       it { is_expected.to eq true }
     end
+
+    context 'when erased' do
+      subject { foi_attachment.replacing? }
+
+      let(:foi_attachment) do
+        FactoryBot.create(:body_text, erased_at: Time.zone.now)
+      end
+
+      before do
+        allow(foi_attachment).to receive(:replacement_file_changed?).
+          and_return(false)
+        allow(foi_attachment).to receive(:replacement_body_changed?).
+          and_return(true)
+      end
+
+      it { is_expected.to eq false }
+    end
   end
 
   describe '#replaced?' do
@@ -700,6 +821,21 @@ RSpec.describe FoiAttachment do
 
     context 'when replaced_at is unset' do
       before { foi_attachment.replaced_at = nil }
+      it { is_expected.to eq false }
+    end
+
+    context 'when erased' do
+      subject { foi_attachment.replaced? }
+
+      let(:foi_attachment) do
+        # Create first with replaced_reason, then set erased_at
+        attachment = FactoryBot.create(:body_text,
+                                       replaced_at: Time.zone.now,
+                                       replaced_reason: 'Test reason')
+        attachment.update_column(:erased_at, Time.zone.now)
+        attachment
+      end
+
       it { is_expected.to eq false }
     end
   end
@@ -725,6 +861,103 @@ RSpec.describe FoiAttachment do
       end
 
       it { is_expected.to eq false }
+    end
+
+    context 'when erased' do
+      subject { foi_attachment.replacing_or_replaced? }
+
+      let(:foi_attachment) do
+        FactoryBot.create(:body_text, erased_at: Time.zone.now)
+      end
+
+      before do
+        allow(foi_attachment).to receive(:replacing?).and_return(true)
+        allow(foi_attachment).to receive(:replaced?).and_return(true)
+      end
+
+      it { is_expected.to eq false }
+    end
+  end
+
+  describe '#erased?' do
+    subject { foi_attachment.erased? }
+
+    context 'when erased_at is nil' do
+      let(:foi_attachment) { FactoryBot.create(:body_text) }
+
+      it { is_expected.to be false }
+    end
+
+    context 'when erased_at is present' do
+      let(:foi_attachment) do
+        FactoryBot.create(:body_text, erased_at: Time.zone.now)
+      end
+
+      it { is_expected.to be true }
+    end
+  end
+
+  describe '#erase' do
+    let(:info_request) { FactoryBot.create(:info_request_with_incoming) }
+    let(:incoming_message) { info_request.incoming_messages.first }
+    let(:foi_attachment) do
+      FactoryBot.create(:body_text, incoming_message: incoming_message)
+    end
+    let(:editor) { FactoryBot.create(:admin_user) }
+    let(:reason) { 'GDPR request' }
+
+    it 'sets erased_at to current time' do
+      freeze_time do
+        foi_attachment.erase(editor: editor, reason: reason)
+        expect(foi_attachment.erased_at).to be_within(1.second).
+          of(Time.zone.now)
+      end
+    end
+
+    it 'deletes the attached file from storage' do
+      expect(foi_attachment.file).to be_attached
+
+      foi_attachment.erase(editor: editor, reason: reason)
+
+      expect(foi_attachment.file).not_to be_attached
+    end
+
+    it 'logs an InfoRequestEvent with type erase_attachment' do
+      foi_attachment.erase(editor: editor, reason: reason)
+
+      event = info_request.info_request_events.last
+      expect(event.event_type).to eq('erase_attachment')
+      expect(event.params[:editor]).to eq(editor)
+      expect(event.params[:reason]).to eq(reason)
+    end
+
+    it 'expires the request cache' do
+      expect(foi_attachment).to receive(:expire)
+      foi_attachment.erase(editor: editor, reason: reason)
+    end
+
+    it 'returns true on success' do
+      result = foi_attachment.erase(editor: editor, reason: reason)
+      expect(result).to be true
+    end
+
+    it 'returns false on failure' do
+      allow(foi_attachment).to receive(:save).and_return(false)
+      result = foi_attachment.erase(editor: editor, reason: reason)
+      expect(result).to be false
+    end
+
+    it 'wraps operations in a transaction' do
+      expect(foi_attachment).to receive(:transaction).and_yield
+      foi_attachment.erase(editor: editor, reason: reason)
+    end
+
+    it 'rolls back if any step fails' do
+      allow(foi_attachment).to receive(:save).and_return(false)
+
+      foi_attachment.erase(editor: editor, reason: reason)
+
+      expect(foi_attachment.reload.erased_at).to be_nil
     end
   end
 

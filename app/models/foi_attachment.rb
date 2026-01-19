@@ -19,6 +19,7 @@
 #  locked                :boolean          default(FALSE)
 #  replaced_at           :datetime
 #  replaced_reason       :string
+#  erased_at             :datetime
 #
 
 # models/foi_attachment.rb:
@@ -63,12 +64,14 @@ class FoiAttachment < ApplicationRecord
   scope :binary, -> { where.not(content_type: AlaveteliTextMasker::TextMask) }
   scope :locked, -> { where(locked: true) }
   scope :unlocked, -> { where(locked: false) }
+  scope :erased, -> { where.not(erased_at: nil) }
 
   delegate :expire, :log_event, to: :info_request
   delegate :metadata, to: :file_blob, allow_nil: true
 
   admin_columns exclude: %i[url_part_number within_rfc822_subject hexdigest],
-                include: %i[redacted_filename display_filename metadata]
+                include: %i[redacted_filename display_filename metadata
+                            erased_at]
 
   BODY_MAX_TRIES = 3
   BODY_MAX_DELAY = 5
@@ -127,12 +130,14 @@ class FoiAttachment < ApplicationRecord
   def body
     return @cached_body if @cached_body
 
+    raise MissingAttachment, "attachment has been erased (ID=#{id})" if erased?
+
     begin
       return file.download if locked? || masked?
     rescue ActiveStorage::FileNotFoundError => ex
       # file isn't in storage and has gone missing, rescue to allow the masking
       # job to run and rebuild the stored file or even the whole attachment.
-      raise ex if locked?
+      raise ex if locked? || erased?
     end
 
     if persisted?
@@ -146,18 +151,24 @@ class FoiAttachment < ApplicationRecord
 
   # body as UTF-8 text, with scrubbing of invalid chars if needed
   def body_as_text
+    raise MissingAttachment, "attachment has been erased (ID=#{id})" if erased?
+
     convert_string_to_utf8(body, 'UTF-8')
   end
 
   # for text types, the scrubbed UTF-8 text. For all other types, the
   # raw binary
   def default_body
+    raise MissingAttachment, "attachment has been erased (ID=#{id})" if erased?
+
     text_type? ? body_as_text.string : body
   end
 
   # return the body as it is in the raw email, unmasked without censor rules
   # applied
   def unmasked_body
+    raise MissingAttachment, "attachment has been erased (ID=#{id})" if erased?
+
     mail_attributes[:body]
   end
 
@@ -253,6 +264,8 @@ class FoiAttachment < ApplicationRecord
 
   # Whether this type has a "View as HTML"
   def has_body_as_html?
+    return false if erased?
+
     AttachmentToHTML.extractable?(self)
   end
 
@@ -264,6 +277,8 @@ class FoiAttachment < ApplicationRecord
 
   # For "View as HTML" of attachment
   def body_as_html(**kwargs)
+    raise MissingAttachment, "attachment has been erased (ID=#{id})" if erased?
+
     AttachmentToHTML.to_html(self, **kwargs)
   end
 
@@ -307,23 +322,52 @@ class FoiAttachment < ApplicationRecord
   end
 
   def locking?
-    locked? && locked_changed?
+    !erased? && locked? && locked_changed?
   end
 
   def unlocking?
-    !locked? && locked_changed?
+    !erased? && !locked? && locked_changed?
   end
 
   def replacing?
-    !unlocking? && (replacement_file_changed? || replacement_body_changed?)
+    !erased? && !unlocking? &&
+      (replacement_file_changed? || replacement_body_changed?)
   end
 
   def replaced?
-    replaced_at.present?
+    !erased? && replaced_at.present?
   end
 
   def replacing_or_replaced?
-    replacing? || replaced?
+    !erased? && (replacing? || replaced?)
+  end
+
+  def erased?
+    erased_at.present?
+  end
+
+  def erase(editor:, reason:)
+    transaction do
+      self.erased_at = Time.zone.now
+
+      return false unless save
+
+      delete_cached_file!
+
+      log_event(
+        'erase_attachment',
+        editor: editor,
+        reason: reason,
+        attachment: self,
+        storage_key: storage_key
+      )
+
+      expire
+    end
+
+    true
+  rescue StandardError
+    false
   end
 
   def replaced_filename
